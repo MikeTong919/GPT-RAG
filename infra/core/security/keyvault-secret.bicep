@@ -2,7 +2,7 @@ param name string
 param tags object = {}
 param keyVaultName string
 param contentType string = 'string'
-@description('The value of the secret. Provide only derived values like blob storage access, but do not hard code any secrets in your templates')
+@description('The value of the secret. storage access, but do not hard code any secrets in your templates')
 @secure()
 param secretValue string
 
