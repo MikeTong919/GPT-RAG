@@ -21,16 +21,16 @@ This document outlines the steps to set up a multi-environment workflow to deplo
 # Prerequisites:
 
 - Azure CLI (https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows?tabs=azure-cli)
+- Azure Developer CLI (https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd?tabs=winget-windows%2Cbrew-mac%2Cscript-linux&pivots=os-windows)
 - GitHub CLI (https://cli.github.com/)
 - GitHub organization with ability to provision environments (e.g., GH Enterprise)
 - Bash shell (e.g. Git Bash)
   - Note that all commands are written for bash shell
 - Personnel with Azure admin (can create Service Principals) and GitHub admin (owns repo/org) access
-- Forked versions of the orchestrator, frontend, and ingestion repositories
 
 # Steps:
 
-## 1. Create Service Principals for each env (you may also reuse the same Service Principal for all envs)
+## 1. Create Service Principals for each env
 
 CLI: https://learn.microsoft.com/en-us/cli/azure/azure-cli-sp-tutorial-1?tabs=bash#create-a-service-principal
 
@@ -62,13 +62,17 @@ Note: If you want to manage and authenticate with a secret rather than using fed
 
 `cd` to the root of the repo. Create an azd environment per target environment, and configure the pipeline for each environment. Note that these environment names are reused as the GitHub environment names later.
 
-When running 'azd pipeline config' for each env, choose GitHub as provider, Az subscription, Az location, and if prompted, 'Y' to creating azure-dev.yml. When prompted to commit and push your local changes to start the configured CI pipeline, say 'N'.
+When running 'azd pipeline config' for each env, choose GitHub as provider, Az subscription, and Az location. When prompted to commit and push your local changes to start the configured CI pipeline, say 'N'.
 
 ```bash
 dev_env='<dev-env-name>' # Example: dev
 test_env='<test-env-name>' # Example: test
 prod_env='<prod-env-name>' # Example: prod
 ```
+
+Read more about azd pipeline config: https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/configure-devops-pipeline?tabs=GitHub
+
+- By default, azd pipeline config uses OpenID Connect (OIDC), called federated credentials. If you'd rather not use OIDC, run azd pipeline config --auth-type client-credentials.
 
 ### Dev
 
@@ -139,6 +143,8 @@ gh variable set AZURE_CLIENT_ID -b $prod_client_id -e $prod_env
 
 Consider setting up deployment protection rules for each environment by going to Settings > Environments > env-name, and setting Deployment protection rules (e.g., required reviewers)
 
+- If using client secret authentication, you would need to set up the client secret in the Azure Portal, configure it as a secret in GitHub as an environment variable and modify the workflow to use the secret for authentication. This is not covered in this example.
+
 # 4. Reconfigure Azure Federated credentials to use newly set up GitHub environments
 
 This is a one-time manual step in the Azure portal for each Service Principal
@@ -169,123 +175,15 @@ If you have only one Service Principal/multiple environments using the same Serv
 
 Note: The existing/unmodified credentials created by Azure Developer CLI may be deleted.
 
-# 5. Create a template deployment file for deployment
+# 5. Modify the workflow files as needed for deployment
 
-Create a new file in the .github/workflows folder called 'deploy.yml' - this file will be a largely templatized version of the existing azure-dev.yml file. azure-dev.yml will be modified later.
+- The following files in the .github/workflows folder are used to deploy the infrastructure and services to Azure:
+  - azure-dev.yml
+    - This is the main file that triggers the deployment workflow. The environment names are passed as inputs to the deploy job, which needs to be edited to match the environment names you created.
+    - You may edit the workflow_dispatch to suit your workflow trigger needs.
+  - deploy-template.yml
+    - This is a template file that is used to deploy the infrastructure and services to Azure. This file needs to be edited if you are using client secret authentication.
 
-Note: If you are using a client secret, you will need to update the 'Log in with Azure (Federated Credentials)' task with client credentials authentication.
-
-deploy.yml:
-
-```
-name: Deploy
-
-on:
-  workflow_call:
-    inputs:
-      AZURE_ENV_NAME:
-        required: true
-        type: string
-
-permissions:
-  id-token: write
-  contents: read
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.AZURE_ENV_NAME }}
-    env:
-      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      AZURE_ENV_NAME: ${{ inputs.AZURE_ENV_NAME }}
-      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install azd
-        uses: Azure/setup-azd@v1.0.0
-
-      - name: Log in with Azure (Federated Credentials)
-        run: |
-          azd auth login `
-            --client-id "$Env:AZURE_CLIENT_ID" `
-            --federated-credential-provider "github" `
-            --tenant-id "$Env:AZURE_TENANT_ID"
-        shell: pwsh
-
-      - name: Provision Infrastructure
-        run: azd provision --no-prompt
-        env:
-          AZURE_ENV_NAME: ${{ inputs.AZURE_ENV_NAME }}
-          AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Package Services
-        run: azd package --no-prompt
-        env:
-          AZURE_ENV_NAME: ${{ inputs.AZURE_ENV_NAME }}
-          AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Deploy Services
-        run: azd deploy --no-prompt
-        env:
-          AZURE_ENV_NAME: ${{ inputs.AZURE_ENV_NAME }}
-          AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
-```
-
-# 5. Update the azure-dev.yml workflow file
-
-Update the azure-dev.yml file to call the deploy.yml file you created in the previous step. Note that the environment names are passed as inputs to the deploy job.
-
-azure-dev.yml:
-
-```
-name: Multi-Environment Build and Deploy
-
-on:
-  workflow_dispatch:
-  push:
-    # Run when commits are pushed to mainline branch (main or master)
-    # Set this to the mainline branch you are using
-    branches:
-      - main
-      - master
-
-permissions:
-  id-token: write
-  contents: read
-
-jobs:
-  deploy-dev:
-    uses: ./.github/workflows/deploy.yml
-    secrets: inherit
-    # needs: [build]
-    with:
-      AZURE_ENV_NAME: dev
-
-  deploy-test:
-    uses: ./.github/workflows/deploy.yml
-    secrets: inherit
-    needs: [deploy-dev]
-    with:
-      AZURE_ENV_NAME: test
-
-  deploy-prod:
-    uses: ./.github/workflows/deploy.yml
-    secrets: inherit
-    needs: [deploy-test]
-    with:
-      AZURE_ENV_NAME: prod
-
-```
-
-You may edit the workflow_dispatch to suit your workflow trigger needs.
 
 # TODOs and potential improvements:
 
@@ -316,7 +214,7 @@ You may edit the workflow_dispatch to suit your workflow trigger needs.
             if-no-files-found: error
     ```
 
-  - deploy.yml suggested addition:
+  - deploy-template.yml suggested addition:
 
     ```
     - name: Download Package
@@ -334,6 +232,6 @@ You may edit the workflow_dispatch to suit your workflow trigger needs.
 - Provide example of how to configure naming conventions
 - Provide example of setting up self-hosted runners for network-restricted deployments
 - Consider decoupling infrastructure and app code deployments
-- Offer branching strategy guidance 
+- Offer branching strategy guidance
 - Update deploy.yml to only deploy service(s) which have changed (with `azd deploy <service>`) (https://github.com/MicrosoftDocs/azure-dev-docs/blob/main/articles/azure-developer-cli/reference.md#azd-deploy)
   - this would require a more complex workflow to determine which services have changed, and each service is in a separate repository
