@@ -17,6 +17,8 @@ description: GPT-RAG core is a Retrieval-Augmented Generation pattern running in
 
 # GPT-RAG Solution Accelerator
 
+> **Credit:** This repository is a copy of [Azure/agent-landing-zone (formerly Azure/GPT-RAG)](https://github.com/Azure/agent-landing-zone). All credit for the original work goes to its authors and contributors.
+
 This solution accelerator provides architecture templates and deployment assets to help organizations build secure, scalable, and enterprise-ready **Retrieval-Augmented Generation (RAG)** solutions powered by **AI Agents**. It applies proven Azure design patterns and incorporates **Zero-Trust security**, **Responsible AI**, and **end-to-end observability**, enabling teams to operationalize Generative AI with confidence.
 
 For full documentation, visit the **[GPT-RAG documentation site](https://azure.github.io/GPT-RAG/)**.
